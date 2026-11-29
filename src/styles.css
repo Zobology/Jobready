@@ -1169,3 +1169,21 @@ button { color: inherit; }
   .review-navigation > span { display: none; }
   .review-navigation button { flex: 1; }
 }
+
+.intern-workspace h2 { margin-top: 28px; }
+.intern-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); margin-top: 22px; }
+.intern-metrics > div, .intern-candidate, .intern-filters { background: #fff; border: 1px solid #dce8e2; border-radius: 14px; padding: 18px; }
+.intern-metrics dt, .intern-candidate dt, .intern-assessments small, .intern-summary-note { color: var(--muted); }
+.intern-metrics dd { margin: 6px 0 0; font-size: 28px; font-weight: 700; color: var(--ink); }
+.intern-summary-note { font-size: 13px; }
+.intern-filters, .intern-candidate dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 14px; }
+.intern-filter-actions, .intern-candidate-heading, .intern-assessments li { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.intern-filter-actions { align-self: end; }
+.intern-candidate { margin-bottom: 12px; overflow-wrap: anywhere; }
+.intern-candidate-heading, .intern-assessments li { justify-content: space-between; }
+.intern-candidate h3, .intern-candidate p { margin: 0; }
+.intern-candidate p, .intern-candidate dt { font-size: 13px; }
+.intern-candidate dd { margin: 4px 0 0; }
+.intern-assessments { list-style: none; margin: 0; padding: 0; }
+.intern-assessments li { padding: 10px 0; border-top: 1px solid #dce8e2; }
+.intern-assessments small { display: block; }

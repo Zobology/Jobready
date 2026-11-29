@@ -1,8 +1,13 @@
 import type { HumanReview } from './reviewTypes'
+import type { AccountRole, InternAccess, InternDirectory, InternReport } from './portalAccess'
 import type { PortalDatabase, PortalSubmission } from './portalTypes'
 import type { CoachingPlanInput } from './coaching'
 
-interface StateResponse { state: PortalDatabase; user: { id: string; email: string; firstName: string; lastName: string; role: 'candidate' | 'reviewer' | 'admin' } }
+interface StateResponse { state: PortalDatabase; user: { id: string; email: string; firstName: string; lastName: string; role: AccountRole } }
+
+export type SessionResponse = Omit<StateResponse, 'state'> & {
+  state: Omit<PortalDatabase, 'aiGovernance'> & Partial<Pick<PortalDatabase, 'aiGovernance'>>
+}
 
 async function request<T>(path: string, init: RequestInit = {}) {
   const response = await fetch(`/api${path}`, {
@@ -19,18 +24,25 @@ async function request<T>(path: string, init: RequestInit = {}) {
 export const backendEnabled = import.meta.env.VITE_BACKEND_MODE === 'render'
 
 export const api = {
+  internCandidates(filters: URLSearchParams) { return request<InternDirectory>(`/intern/candidates?${filters}`) },
+  internAccess() { return request<InternAccess>('/admin/intern-access') },
+  revokeInternAccess() { return request<InternAccess>('/admin/intern-access', { method: 'DELETE' }) },
+  verifyInternEmail(token: string, password: string) {
+    return request<void>('/auth/verify-intern-email', { method: 'POST', body: JSON.stringify({ token, password }) })
+  },
+  internReport(id: string) { return request<InternReport>(`/intern/assessments/${encodeURIComponent(id)}/report`) },
   async state() {
     const response = await fetch('/api/state', { credentials: 'include' })
     if (response.status === 401) return null
-    const payload = await response.json() as StateResponse & { error?: string }
+    const payload = await response.json() as SessionResponse & { error?: string }
     if (!response.ok) throw new Error(payload.error || 'Unable to load your account')
     return payload
   },
   signup(input: { firstName: string; lastName: string; email: string; password: string; confirmPassword: string; role: 'candidate' | 'reviewer'; linkedinProfile?: string; roleIds?: string[]; industryIds?: string[] }) {
-    return request<StateResponse>('/auth/signup', { method: 'POST', body: JSON.stringify(input) })
+    return request<SessionResponse | { verificationRequired: true }>('/auth/signup', { method: 'POST', body: JSON.stringify(input) })
   },
   signin(email: string, password: string) {
-    return request<StateResponse>('/auth/signin', { method: 'POST', body: JSON.stringify({ email, password }) })
+    return request<SessionResponse>('/auth/signin', { method: 'POST', body: JSON.stringify({ email, password }) })
   },
   forgotPassword(email: string) {
     return request<{ message: string }>('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) })

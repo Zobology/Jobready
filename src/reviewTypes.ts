@@ -1,6 +1,7 @@
 export interface CandidateProfile {
   name: string
   education: string
+  college?: string
   experienceType: 'fresher' | 'experienced'
   experienceYears: string
   roleId: string

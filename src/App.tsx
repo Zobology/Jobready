@@ -336,6 +336,11 @@ export function ProfileBuilder({
             </div>
           </label>
 
+          <label className="field full">
+            <span>College or institution <small>Optional</small></span>
+            <input value={profile.college ?? ''} maxLength={160} onChange={(event) => update('college', event.target.value)} placeholder="Enter your college or institution" />
+          </label>
+
           <fieldset className="field full">
             <legend>Where are you in your career?</legend>
             <div className="career-toggle">
@@ -766,14 +771,14 @@ export function Results({
   audience = 'candidate',
   onBack,
 }: {
-  profile: CandidateProfile
-  role: (typeof roles)[number]
-  industry: (typeof industries)[number]
-  questions: Question[]
+  profile: Pick<CandidateProfile, 'name' | 'level'>
+  role: Pick<(typeof roles)[number], 'name' | 'coreWeight' | 'roleWeight' | 'industryWeight' | 'competencies'>
+  industry: Pick<(typeof industries)[number], 'name' | 'contexts'>
+  questions: Pick<Question, 'id' | 'dimension' | 'competency' | 'responseType'>[]
   answers: Record<string, AssessmentAnswer>
   reviewerName: string
   onRetake?: () => void
-  audience?: 'candidate' | 'mentor'
+  audience?: 'candidate' | 'mentor' | 'intern'
   onBack?: () => void
 }) {
   const scores = useMemo(() => {
@@ -812,7 +817,7 @@ export function Results({
   const benchmarkGap = benchmark - scores.overall
   const level = scores.overall >= benchmark + 10 ? 'Job ready' : scores.overall >= benchmark ? 'Nearly ready' : scores.overall >= 50 ? 'Developing' : 'Building foundations'
   const firstName = profile.name.trim().split(' ')[0] || 'there'
-  const mentorView = audience === 'mentor'
+  const mentorView = audience !== 'candidate'
   const communicationQuestion = questions.find((question) => question.competency === 'Communication' && question.responseType === 'audio')
   const simulationQuestion = questions.find((question) => question.dimension === 'simulation')
   const communicationAnswer = communicationQuestion ? answers[communicationQuestion.id] : undefined
@@ -822,7 +827,7 @@ export function Results({
     <div className="results-page">
       <section className="results-hero">
         <div className="results-title">
-          <div className="eyebrow"><span /> {mentorView ? 'Mentor evaluation report' : 'AI evaluation complete'}</div>
+          <div className="eyebrow"><span /> {audience === 'intern' ? 'Published assessment report' : mentorView ? 'Mentor evaluation report' : 'AI evaluation complete'}</div>
           <h1>{mentorView ? `${profile.name}'s evaluation result.` : `${firstName}, here’s your readiness snapshot.`}</h1>
           <p>{industry.name} · {role.name} · {profile.level}</p>
         </div>
@@ -870,7 +875,19 @@ export function Results({
         </div>
       </section>
 
-      <section className="response-analysis-card">
+      {audience === 'intern' ? (
+        <section className="response-analysis-card">
+          <h2>Assessment feedback</h2>
+          <div className="feedback-columns">
+            {questions.map((question) => (
+              <article key={question.id}>
+                <h3>{question.competency}</h3>
+                {answers[question.id] && <><strong>{answers[question.id].score}/100</strong><p>{answers[question.id].feedback}</p></>}
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : <section className="response-analysis-card">
         <div className="response-analysis-heading">
           <div><Sparkles size={20} /></div>
           <span><small>AI-powered evidence analysis</small><h2>Job readiness feedback</h2><p>{mentorView ? `Validated criterion by criterion by ${reviewerName}.` : 'Evaluated against industry-expert-governed scoring standards.'}</p></span>
@@ -888,7 +905,7 @@ export function Results({
             <blockquote>“{truncateResponse(simulationAnswer?.text ?? '', 150)}”</blockquote>
           </article>
         </div>
-      </section>
+      </section>}
 
       <section className="benchmark-section">
         <div><span className="section-label">What “job ready” means here</span><h2>{mentorView ? 'Candidate profile benchmark' : 'Your profile benchmark'}</h2><p>A job-ready {role.name.toLowerCase()} candidate in {industry.name} should independently demonstrate these capabilities.</p></div>

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import type { NextFunction, Request, Response } from 'express'
+import type { AccountRole } from '../src/portalAccess.js'
 import { pool } from './db.js'
 
 export interface AuthenticatedUser {
@@ -7,7 +8,7 @@ export interface AuthenticatedUser {
   email: string
   first_name: string | null
   last_name: string | null
-  role: 'candidate' | 'reviewer' | 'admin'
+  role: AccountRole
 }
 
 /* eslint-disable @typescript-eslint/no-namespace -- Express request augmentation requires its global namespace. */
@@ -18,6 +19,11 @@ declare global {
 }
 /* eslint-enable @typescript-eslint/no-namespace */
 
+export const activeAccount = `(u.role <> 'intern' or exists (
+  select 1 from intern_admin_access access where access.email=u.email
+    and access.verified_at is not null and access.revoked_at is null
+))`
+
 const cookieName = 'zobology_session'
 const sessionDays = 14
 
@@ -25,10 +31,15 @@ function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex')
 }
 
-export async function createSession(userId: string, response: Response) {
+export async function createSession(userId: string, passwordHash: string, response: Response) {
   const token = randomBytes(32).toString('base64url')
   const expiresAt = new Date(Date.now() + sessionDays * 86_400_000)
-  await pool.query('insert into user_sessions (user_id, token_hash, expires_at) values ($1, $2, $3)', [userId, tokenHash(token), expiresAt])
+  const { rowCount } = await pool.query(
+    `insert into user_sessions (user_id, token_hash, expires_at)
+     select u.id, $2, $3 from users u where u.id=$1 and u.password_hash=$4 and ${activeAccount} for share of u`,
+    [userId, tokenHash(token), expiresAt, passwordHash],
+  )
+  if (!rowCount) return false
   response.cookie(cookieName, token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -36,6 +47,7 @@ export async function createSession(userId: string, response: Response) {
     path: '/',
     expires: expiresAt,
   })
+  return true
 }
 
 export async function destroySession(request: Request, response: Response) {
@@ -51,7 +63,7 @@ export async function authenticate(request: Request, _response: Response, next: 
     const result = await pool.query<AuthenticatedUser>(
       `select u.id, u.email::text, u.first_name, u.last_name, u.role from user_sessions s
        join users u on u.id = s.user_id
-       where s.token_hash = $1 and s.expires_at > now()`,
+       where s.token_hash = $1 and s.expires_at > now() and ${activeAccount}`,
       [tokenHash(token)],
     )
     request.user = result.rows[0]

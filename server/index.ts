@@ -9,15 +9,18 @@ import rateLimit from 'express-rate-limit'
 import helmet from 'helmet'
 import multer from 'multer'
 import { z } from 'zod'
-import { authenticate, createSession, destroySession, requireRole, requireUser } from './auth.js'
+import { activeAccount, authenticate, createSession, destroySession, requireRole, requireUser } from './auth.js'
 import type { AuthenticatedUser } from './auth.js'
 import { pool, transaction } from './db.js'
 import { loadPortalState } from './state.js'
 import { readFile, storageConfigured, uploadFile } from './storage.js'
 import { extractResumeSignals } from './resume.js'
 import { buildSampleWorkbook, type DataVariant } from './sampleData.js'
+import type { InternReport } from '../src/portalAccess.js'
 import { buildCoachingPlan, coachingProgressStatus } from '../src/coaching.js'
 import { calibrationSummary, processAssessmentAiReview, processPendingAiReviews, recordHumanCalibration, type RubricScores } from './aiReview.js'
+import { loadInternDirectory, internDirectoryFilters } from './internDirectory.js'
+import { getInternAccess, internAdminEmail, requestInternVerification, revokeInternAccess, verifyInternEmail } from './internAccess.js'
 import { expireOverdueMentorReviews } from './reviewExpiry.js'
 
 const app = express()
@@ -84,7 +87,7 @@ app.get('/api/health', async (_request, response, next) => {
   } catch (error) { next(error) }
 })
 
-app.get('/api/assessment-data/core-data-understanding', requireUser, dataDownloadLimit, async (request, response, next) => {
+app.get('/api/assessment-data/core-data-understanding', requireRole('candidate', 'reviewer', 'admin'), dataDownloadLimit, async (request, response, next) => {
   try {
     const query = z.object({
       role: z.string().trim().min(1).max(120),
@@ -107,6 +110,10 @@ app.get('/api/assessment-data/core-data-understanding', requireUser, dataDownloa
 app.post('/api/auth/signup', authLimit, async (request, response, next) => {
   try {
     const input = signupSchema.parse(request.body)
+    if (input.email.toLowerCase() === internAdminEmail) {
+      await requestInternVerification(input.firstName, input.lastName)
+      return response.status(202).json({ verificationRequired: true })
+    }
     const passwordHash = await bcrypt.hash(input.password, 12)
     const userId = await transaction(async (client) => {
       const inserted = await client.query<{ id: string }>(
@@ -132,7 +139,7 @@ app.post('/api/auth/signup', authLimit, async (request, response, next) => {
       }
       return inserted.rows[0].id
     })
-    await createSession(userId, response)
+    if (!await createSession(userId, passwordHash, response)) return response.status(409).json({ error: 'Account changed. Please sign in.' })
     const user: AuthenticatedUser = { id: userId, email: input.email.toLowerCase(), first_name: input.firstName, last_name: input.lastName, role: input.role }
     response.status(201).json({ state: await loadPortalState(user), user: publicUser(user) })
   } catch (error) {
@@ -144,13 +151,13 @@ app.post('/api/auth/signup', authLimit, async (request, response, next) => {
 app.post('/api/auth/signin', authLimit, async (request, response, next) => {
   try {
     const input = credentialsSchema.parse(request.body)
-    const result = await pool.query<{ id: string; email: string; first_name: string | null; last_name: string | null; password_hash: string; role: 'candidate' | 'reviewer' | 'admin' }>(
-      'select id, email::text, first_name, last_name, password_hash, role from users where email = $1',
+    const result = await pool.query<{ id: string; email: string; first_name: string | null; last_name: string | null; password_hash: string; role: AuthenticatedUser['role'] }>(
+      `select id, email::text, first_name, last_name, password_hash, role from users u where email = $1 and ${activeAccount}`,
       [input.email.toLowerCase()],
     )
     const user = result.rows[0]
     if (!user || !await bcrypt.compare(input.password, user.password_hash)) return response.status(401).json({ error: 'Email or password is incorrect' })
-    await createSession(user.id, response)
+    if (!await createSession(user.id, user.password_hash, response)) return response.status(401).json({ error: 'Email or password is incorrect' })
     response.json({ state: await loadPortalState(user), user: publicUser(user) })
   } catch (error) { next(error) }
 })
@@ -162,11 +169,21 @@ const resetPasswordSchema = z.object({
 })
 const hashResetToken = (token: string) => createHash('sha256').update(token).digest('hex')
 
+app.post('/api/auth/verify-intern-email', passwordResetLimit, async (request, response, next) => {
+  try {
+    const input = resetPasswordSchema.extend({ password: z.string().min(12).max(72).refine((password) => Buffer.byteLength(password) <= 72) }).parse(request.body)
+    if (!await verifyInternEmail(input.token, await bcrypt.hash(input.password, 12))) {
+      return response.status(400).json({ error: 'This verification link is invalid or has expired.' })
+    }
+    response.status(204).end()
+  } catch (error) { next(error) }
+})
+
 app.post('/api/auth/forgot-password', passwordResetLimit, async (request, response, next) => {
   try {
     const input = resetRequestSchema.parse(request.body)
-    const user = (await pool.query<{ id: string }>(
-      `select id from users where email=$1 and role in ('candidate','reviewer')`,
+    const user = (await pool.query<{ id: string; role: AuthenticatedUser['role'] }>(
+      `select id, role from users u where email=$1 and (role in ('candidate','reviewer') or (role='intern' and ${activeAccount}))`,
       [input.email.toLowerCase()],
     )).rows[0]
     if (user) {
@@ -174,8 +191,8 @@ app.post('/api/auth/forgot-password', passwordResetLimit, async (request, respon
       await transaction(async (client) => {
         await client.query('update password_reset_tokens set used_at=now() where user_id=$1 and used_at is null', [user.id])
         await client.query(
-          `insert into password_reset_tokens(user_id,token_hash,expires_at) values($1,$2,now()+interval '60 minutes')`,
-          [user.id, hashResetToken(token)],
+          `insert into password_reset_tokens(user_id,token_hash,issued_role,expires_at) values($1,$2,$3,now()+interval '60 minutes')`,
+          [user.id, hashResetToken(token), user.role],
         )
         await client.query(
           `insert into notification_outbox(recipient_id,event_type,payload)
@@ -200,7 +217,16 @@ app.post('/api/auth/reset-password', passwordResetLimit, async (request, respons
         [hashResetToken(input.token)],
       )).rows[0]
       if (!record) return false
-      await client.query('update users set password_hash=$1,updated_at=now() where id=$2', [passwordHash, record.user_id])
+      const updated = await client.query(
+        `update users u set password_hash=$1,updated_at=now() where id=$2 and (
+          u.role in ('candidate','reviewer') or (u.role='intern' and exists (
+            select 1 from intern_admin_access access join password_reset_tokens token on token.id=$3
+            where access.email=u.email and access.verified_at is not null and access.revoked_at is null and token.issued_role='intern'
+          ))
+        )`,
+        [passwordHash, record.user_id, record.id],
+      )
+      if (!updated.rowCount) return false
       await client.query('update password_reset_tokens set used_at=now() where user_id=$1 and used_at is null', [record.user_id])
       await client.query('delete from user_sessions where user_id=$1', [record.user_id])
       await client.query(
@@ -221,8 +247,57 @@ app.post('/api/auth/signout', requireUser, async (request, response, next) => {
 
 app.get('/api/state', requireUser, async (request, response, next) => {
   try {
-    await expireOverdueMentorReviews()
+    if (request.user!.role !== 'intern') await expireOverdueMentorReviews()
     response.json({ state: await loadPortalState(request.user!), user: publicUser(request.user!) })
+  } catch (error) { next(error) }
+})
+
+app.get('/api/admin/intern-access', requireRole('admin'), async (_request, response, next) => {
+  try { response.set('Cache-Control', 'no-store').json(await getInternAccess()) } catch (error) { next(error) }
+})
+
+app.delete('/api/admin/intern-access', requireRole('admin'), async (request, response, next) => {
+  try {
+    await revokeInternAccess(request.user!.id)
+    response.set('Cache-Control', 'no-store').json(await getInternAccess())
+  } catch (error) { next(error) }
+})
+
+app.get('/api/intern/candidates', requireRole('intern'), async (request, response, next) => {
+  try {
+    const directory = await loadInternDirectory(internDirectoryFilters.parse(request.query))
+    response.set('Cache-Control', 'no-store').json(directory)
+  } catch (error) { next(error) }
+})
+
+app.get('/api/intern/assessments/:id/report', requireRole('intern'), async (request, response, next) => {
+  try {
+    const id = z.string().uuid().parse(request.params.id)
+    const { rows: [assessment] } = await pool.query<{
+      profile_snapshot: InternReport['profile']
+      role_snapshot: InternReport['role']
+      industry_snapshot: InternReport['industry']
+      questions: InternReport['questions']
+      final_answers: InternReport['answers']
+    }>(
+      `select a.profile_snapshot, a.role_snapshot, a.industry_snapshot, a.questions, a.final_answers
+       from assessments a join users u on u.id = a.candidate_id
+       where a.id = $1 and u.role = 'candidate' and a.status = 'published'
+         and jsonb_typeof(a.final_answers) = 'object'`,
+      [id],
+    )
+    if (!assessment) return response.status(404).json({ error: 'Published report not found' })
+    const { name, level } = assessment.profile_snapshot
+    const { name: roleName, coreWeight, roleWeight, industryWeight, competencies } = assessment.role_snapshot
+    const { name: industryName, contexts } = assessment.industry_snapshot
+    const report: InternReport = {
+      profile: { name, level },
+      role: { name: roleName, coreWeight, roleWeight, industryWeight, competencies },
+      industry: { name: industryName, contexts },
+      questions: assessment.questions.map(({ id, dimension, competency, responseType }) => ({ id, dimension, competency, responseType })),
+      answers: Object.fromEntries(Object.entries(assessment.final_answers).map(([key, { score, feedback }]) => [key, { score, feedback }])),
+    }
+    response.set('Cache-Control', 'no-store').json(report)
   } catch (error) { next(error) }
 })
 
@@ -230,6 +305,7 @@ const profileSchema = z.object({
   name: z.string().min(1).max(120), education: z.string().min(1).max(160),
   experienceType: z.enum(['fresher', 'experienced']), experienceYears: z.string().max(10),
   roleId: z.string().min(1), industryId: z.string().min(1), level: z.string().min(1).max(80),
+  college: z.string().trim().max(160).optional(),
   resumeName: z.string().max(255), resumeKey: z.string().max(1000).optional(),
   resumeSignals: z.array(z.string().max(100)).max(20).optional(),
 })
@@ -238,13 +314,14 @@ app.put('/api/candidate/profile', requireRole('candidate'), async (request, resp
   try {
     const profile = profileSchema.parse(request.body)
     await pool.query(
-      `insert into candidate_profiles (user_id, full_name, education, experience_type, experience_years, target_role_id, target_industry_id, target_level, resume_key)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      `insert into candidate_profiles (user_id, full_name, education, experience_type, experience_years, target_role_id, target_industry_id, target_level, resume_key, college)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
        on conflict (user_id) do update set full_name=excluded.full_name, education=excluded.education,
        experience_type=excluded.experience_type, experience_years=excluded.experience_years,
        target_role_id=excluded.target_role_id, target_industry_id=excluded.target_industry_id,
-       target_level=excluded.target_level, resume_key=excluded.resume_key, updated_at=now()`,
-      [request.user!.id, profile.name, profile.education, profile.experienceType, profile.experienceYears || null, profile.roleId, profile.industryId, profile.level, profile.resumeKey ?? null],
+       target_level=excluded.target_level, resume_key=excluded.resume_key,
+       college=coalesce(excluded.college, candidate_profiles.college), updated_at=now()`,
+      [request.user!.id, profile.name, profile.education, profile.experienceType, profile.experienceYears || null, profile.roleId, profile.industryId, profile.level, profile.resumeKey ?? null, profile.college ?? null],
     )
     response.status(204).end()
   } catch (error) { next(error) }
@@ -287,7 +364,7 @@ app.post('/api/candidate/resume-analysis', requireRole('candidate'), upload.sing
   } catch (error) { next(error) }
 })
 
-app.get('/api/files/:key', requireUser, async (request, response, next) => {
+app.get('/api/files/:key', requireRole('candidate', 'reviewer', 'admin'), async (request, response, next) => {
   try {
     const key = decodeURIComponent(String(request.params.key))
     const access = await pool.query(

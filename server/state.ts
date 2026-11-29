@@ -85,6 +85,13 @@ const submissionSelect = `
 `
 
 export async function loadPortalState(user: AuthenticatedUser) {
+  if (user.role === 'intern') {
+    return {
+      accounts: [account({ ...user, created_at: new Date().toISOString() })],
+      reviewers: [], submissions: [], reviews: [], notifications: [], assessmentDrafts: [], coachingProgress: [],
+    }
+  }
+
   const accounts = user.role === 'admin'
     ? (await pool.query('select id, email::text, first_name, last_name, role, created_at from users order by created_at')).rows.map(account)
     : [account({ ...user, created_at: new Date().toISOString() })]

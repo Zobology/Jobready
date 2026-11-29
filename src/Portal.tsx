@@ -18,7 +18,8 @@ import {
   X,
 } from 'lucide-react'
 import { Assessment, ProfileBuilder, Results } from './App'
-import { api, backendEnabled } from './api'
+import { api, backendEnabled, type SessionResponse } from './api'
+import { InternAccessPanel, InternWorkspace } from './InternWorkspace'
 import { ReviewWorkspace } from './HumanReview'
 import { CoachingPlanner } from './CoachingPlan'
 import { buildCoachingPlan, type CoachingPlanInput } from './coaching'
@@ -36,10 +37,10 @@ import {
 } from './portalStore'
 import type { AssessmentDraft, AssignedReview, CoachingSessionProgress, PortalAccount, PortalDatabase, PortalSubmission, ReviewerProfile } from './portalTypes'
 
-type PublicView = 'landing' | 'signin' | 'signup' | 'reviewer-signup' | 'forgot-password' | 'reset-password'
+type PublicView = 'landing' | 'signin' | 'signup' | 'reviewer-signup' | 'forgot-password' | 'reset-password' | 'verify-email'
 type CandidateView = 'dashboard' | 'profile' | 'assessment' | 'waiting' | 'results'
 type ReviewerView = 'queue' | 'review' | 'evaluation'
-type AdminView = 'dashboard' | 'reviewers' | 'candidates' | 'assessments' | 'assessment-review' | 'question-preview' | 'adjudication' | 'ai-calibration'
+type AdminView = 'dashboard' | 'reviewers' | 'candidates' | 'assessments' | 'assessment-review' | 'question-preview' | 'adjudication' | 'ai-calibration' | 'intern-access'
 
 const initialProfile: CandidateProfile = {
   name: '',
@@ -95,11 +96,12 @@ export default function Portal() {
   const [requestedReviewId] = useState(() => new URLSearchParams(window.location.search).get('review'))
   const [requestedAssessment] = useState(() => initialPath === '/assessment')
   const [requestedMentorRegistration] = useState(() => initialPath === '/mentor/register')
+  const [verificationToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '')
   const [requestedResetToken] = useState(() => new URLSearchParams(window.location.search).get('token') ?? '')
   const [database, setDatabase] = useState<PortalDatabase>(() => loadDatabase())
   const [ready, setReady] = useState(false)
   const [sessionId, setSessionId] = useState<string | null>(() => loadSession())
-  const [publicView, setPublicView] = useState<PublicView>(initialPath === '/reset-password' ? 'reset-password' : initialPath === '/forgot-password' ? 'forgot-password' : requestedMentorRegistration ? 'reviewer-signup' : requestedReviewId || requestedAssessment ? 'signin' : 'landing')
+  const [publicView, setPublicView] = useState<PublicView>(initialPath === '/verify-email' ? 'verify-email' : initialPath === '/reset-password' ? 'reset-password' : initialPath === '/forgot-password' ? 'forgot-password' : requestedMentorRegistration ? 'reviewer-signup' : requestedReviewId || requestedAssessment ? 'signin' : 'landing')
   const [candidateView, setCandidateView] = useState<CandidateView>('dashboard')
   const [reviewerView, setReviewerView] = useState<ReviewerView>(requestedReviewId ? 'review' : 'queue')
   const [adminView, setAdminView] = useState<AdminView>('dashboard')
@@ -124,10 +126,11 @@ export default function Portal() {
       api.state()
         .then((result) => {
           if (result) {
-            setDatabase(result.state)
+            const state = { ...emptyPortalDatabase(), ...result.state }
+            setDatabase(state)
             setSessionId(result.user.id)
-            const name = accountName(result.state, result.user.id)
-            const savedProfile = result.user.role === 'candidate' ? result.state.assessmentDrafts.find((draft) => draft.candidateId === result.user.id)?.profile ?? latestCandidateProfile(result.state, result.user.id) : undefined
+            const name = accountName(state, result.user.id)
+            const savedProfile = result.user.role === 'candidate' ? result.state.assessmentDrafts.find((draft) => draft.candidateId === result.user.id)?.profile ?? latestCandidateProfile(state, result.user.id) : undefined
             if (savedProfile) setProfile({ ...savedProfile, resumeFile: undefined })
             else if (name) setProfile((current) => current.name ? current : { ...current, name })
           } else {
@@ -368,7 +371,7 @@ export default function Portal() {
   }
 
   async function approveCoachingRoadmap(planId: string) {
-    if (!account || account.role === 'candidate') return
+    if (account?.role !== 'reviewer' && account?.role !== 'admin') return
     if (backendEnabled) {
       const result = await api.approveCoachingPlan(planId, account.role)
       updateDatabase(result.state)
@@ -615,6 +618,8 @@ export default function Portal() {
 
   if (!ready) return <div className="portal-loader"><span className="portal-loader-logo"><img src="/zobology-logo-icon.png" alt="" /></span><p>Preparing Zobology…</p></div>
 
+  if (publicView === 'verify-email') return <PasswordRecoveryScreen key="verify-email" mode={publicView} token={verificationToken} onBack={() => void signOut().then(() => navigatePublic('signin'))} />
+
   if (!account) {
     if (publicView === 'landing') return <Landing onSignIn={() => navigatePublic('signin')} onSignUp={() => navigatePublic('signup')} onReviewer={() => navigatePublic('reviewer-signup')} />
     if (publicView === 'forgot-password' || publicView === 'reset-password') return <PasswordRecoveryScreen mode={publicView} token={requestedResetToken} onBack={() => navigatePublic('signin')} />
@@ -665,7 +670,8 @@ export default function Portal() {
       : [{ id: 'profile', label: 'Assessment' }]
     : account.role === 'reviewer'
       ? [{ id: 'queue', label: 'Assessment queue' }]
-      : [{ id: 'dashboard', label: 'Overview' }, { id: 'question-preview', label: 'Question Preview' }, { id: 'reviewers', label: 'Mentors' }, { id: 'candidates', label: 'Candidates' }, { id: 'assessments', label: 'Assessments' }, { id: 'ai-calibration', label: 'AI Calibration' }, { id: 'adjudication', label: 'Adjudication' }]
+      : account.role === 'intern' ? []
+      : [{ id: 'dashboard', label: 'Overview' }, { id: 'question-preview', label: 'Question Preview' }, { id: 'reviewers', label: 'Mentors' }, { id: 'candidates', label: 'Candidates' }, { id: 'assessments', label: 'Assessments' }, { id: 'ai-calibration', label: 'AI Calibration' }, { id: 'adjudication', label: 'Adjudication' }, ...(backendEnabled ? [{ id: 'intern-access', label: 'Intern access' }] : [])]
 
   return (
     <div className="portal-shell">
@@ -762,6 +768,8 @@ export default function Portal() {
             )}
           </>
         )}
+
+        {account.role === 'intern' && <InternWorkspace key={account.id} />}
 
         {account.role === 'admin' && (adminView === 'assessment-review' && activeReview?.reviewType === 'admin' && activeSubmission ? (
           <ReviewWorkspace
@@ -881,7 +889,8 @@ function AuthScreen({
   const [linkedinProfile, setLinkedinProfile] = useState('')
   const [mentorResume, setMentorResume] = useState<File | null>(null)
   const [showLinkedinHelp, setShowLinkedinHelp] = useState(false)
-  const [registeredResult, setRegisteredResult] = useState<Awaited<ReturnType<typeof api.signup>> | null>(null)
+  const [registeredResult, setRegisteredResult] = useState<SessionResponse | null>(null)
+  const [verificationNotice, setVerificationNotice] = useState(false)
   const [roleIds, setRoleIds] = useState<string[]>([])
   const [industryIds, setIndustryIds] = useState<string[]>([])
   const [error, setError] = useState('')
@@ -935,13 +944,19 @@ function AuthScreen({
           : registeredResult ?? await api.signup(reviewerMode
             ? { firstName: firstName.trim(), lastName: lastName.trim(), email: normalizedEmail, password, confirmPassword, role: 'reviewer', linkedinProfile: linkedinProfile.trim(), roleIds, industryIds }
             : { firstName: firstName.trim(), lastName: lastName.trim(), email: normalizedEmail, password, confirmPassword, role: 'candidate' })
+        if ('verificationRequired' in result) {
+          setPassword('')
+          setConfirmPassword('')
+          setVerificationNotice(true)
+          return
+        }
         if (!signInMode && !registeredResult) setRegisteredResult(result)
         if (!signInMode && reviewerMode && mentorResume) {
           await api.upload('resume', mentorResume, mentorResume.name)
           const refreshed = await api.state()
-          if (refreshed) return onServerAuthenticated(refreshed.state, refreshed.user.id)
+          if (refreshed) return onServerAuthenticated({ ...emptyPortalDatabase(), ...refreshed.state }, refreshed.user.id)
         }
-        onServerAuthenticated(result.state, result.user.id)
+        onServerAuthenticated({ ...emptyPortalDatabase(), ...result.state }, result.user.id)
       } catch (serverError) {
         setError(registeredResult ? `Your account was created, but the résumé upload failed: ${(serverError as Error).message}. Submit again to retry.` : (serverError as Error).message)
       } finally {
@@ -989,7 +1004,7 @@ function AuthScreen({
       <aside className="auth-story"><button className="back-link" onClick={onBack}>← Back to home</button><Brand /><div><span className="eyebrow"><i /> Zobology intelligence engine</span><h1>{reviewerMode ? 'Help talent become job ready.' : 'Your next role starts with knowing your readiness.'}</h1><p>{reviewerMode ? 'Apply your industry experience to structured, evidence-based candidate evaluations.' : 'Personalized assessments. AI-powered evaluation. Actionable readiness insights.'}</p></div><blockquote>“What does job-ready mean for this exact role?”<small>That is the question every Zobology assessment answers.</small></blockquote></aside>
       <main className={reviewerMode ? 'auth-card reviewer-auth-card' : 'auth-card'}>
         <div className="auth-card-heading"><span>{reviewerMode ? <UserCheck /> : <ShieldCheck />}</span><h2>{signInMode ? 'Welcome back' : reviewerMode ? 'Register as a mentor' : 'Create your account'}</h2><p>{signInMode ? 'Sign in to continue to your workspace.' : reviewerMode ? 'Tell us where your expertise is strongest.' : 'Start with your name and email. Your profile comes next.'}</p></div>
-        <form onSubmit={submit}>
+        {verificationNotice && !signInMode ? <p className="auth-success" role="status">Check your inbox for a verification link. Open it to set your password and activate access. If the link expires, register again to request a new one.</p> : <form onSubmit={submit}>
           {!signInMode && <div className="field-grid"><label className="field"><span>First name</span><input type="text" value={firstName} onChange={(event) => setFirstName(event.target.value)} placeholder="First name" autoComplete="given-name" maxLength={80} /></label><label className="field"><span>Last name</span><input type="text" value={lastName} onChange={(event) => setLastName(event.target.value)} placeholder="Last name" autoComplete="family-name" maxLength={80} /></label></div>}
           <label className="field"><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" /></label>
           <label className="field"><span>{signInMode ? 'Password' : 'Set password'}</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Minimum 8 characters" autoComplete={signInMode ? 'current-password' : 'new-password'} /></label>
@@ -1006,7 +1021,7 @@ function AuthScreen({
           {showLinkedinHelp && <LinkedinHelpDialog onClose={() => setShowLinkedinHelp(false)} />}
           {error && <p className="auth-error">{error}</p>}
           <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : signInMode ? 'Sign in' : reviewerMode ? 'Submit application' : 'Create account'} <ArrowRight size={16} /></button>
-        </form>
+        </form>}
         <p className="auth-switch">{signInMode ? <>New to Zobology? <button onClick={() => onSwitch('signup')}>Create an account</button></> : <>Already have an account? <button onClick={() => onSwitch('signin')}>Sign in</button></>}</p>
         {signInMode && !backendEnabled && <div className="demo-access"><strong>Preview accounts</strong><span>Admin: admin@zobology.in / Admin@123</span><span>Mentor: expert1@zobology.in / Mentor@123</span></div>}
       </main>
@@ -1032,14 +1047,16 @@ function LinkedinHelpDialog({ onClose }: { onClose: () => void }) {
   )
 }
 
-function PasswordRecoveryScreen({ mode, token, onBack }: { mode: 'forgot-password' | 'reset-password'; token: string; onBack: () => void }) {
+function PasswordRecoveryScreen({ mode, token, onBack }: { mode: 'forgot-password' | 'reset-password' | 'verify-email'; token: string; onBack: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const resetMode = mode === 'reset-password'
+  const verifyMode = mode === 'verify-email'
+  const resetMode = mode !== 'forgot-password'
+  const minimumLength = verifyMode ? 12 : 8
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -1051,11 +1068,11 @@ function PasswordRecoveryScreen({ mode, token, onBack }: { mode: 'forgot-passwor
     }
     if (resetMode) {
       if (!token) {
-        setError('This password reset link is invalid or incomplete.')
+        setError('This link is invalid or incomplete.')
         return
       }
-      if (password.length < 8) {
-        setError('Use a password of at least 8 characters.')
+      if (password.length < minimumLength) {
+        setError(`Use a password of at least ${minimumLength} characters.`)
         return
       }
       if (password !== confirmPassword) {
@@ -1068,7 +1085,11 @@ function PasswordRecoveryScreen({ mode, token, onBack }: { mode: 'forgot-passwor
     }
     setBusy(true)
     try {
-      if (resetMode) {
+      if (verifyMode) {
+        await api.verifyInternEmail(token, password)
+        window.history.replaceState({}, '', '/verify-email')
+        setMessage('Your email is verified. Sign in with your new password to open the Intern Admin panel.')
+      } else if (resetMode) {
         await api.resetPassword(token, password)
         setMessage('Your password has been reset. You can now sign in with your new password.')
       } else {
@@ -1086,12 +1107,12 @@ function PasswordRecoveryScreen({ mode, token, onBack }: { mode: 'forgot-passwor
     <div className="auth-page">
       <aside className="auth-story"><button className="back-link" onClick={onBack}>← Back to sign in</button><Brand /><div><span className="eyebrow"><i /> Secure account recovery</span><h1>Get back to your Zobology journey.</h1><p>Reset access securely and continue from where you left off.</p></div><blockquote>“Your assessment progress stays with your account.”<small>Changing your password will sign out any existing sessions.</small></blockquote></aside>
       <main className="auth-card">
-        <div className="auth-card-heading"><span><ShieldCheck /></span><h2>{resetMode ? 'Set a new password' : 'Forgot your password?'}</h2><p>{resetMode ? 'Choose a new password for your account.' : 'Enter the email used for your candidate or mentor account.'}</p></div>
+        <div className="auth-card-heading"><span><ShieldCheck /></span><h2>{verifyMode ? 'Verify your email' : resetMode ? 'Set a new password' : 'Forgot your password?'}</h2><p>{verifyMode ? 'Choose a password of at least 12 characters to activate Intern Admin access.' : resetMode ? 'Choose a new password for your account.' : 'Enter the email used for your account.'}</p></div>
         <form onSubmit={submit}>
           {resetMode ? <><label className="field"><span>New password</span><input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Minimum 8 characters" autoComplete="new-password" /></label><label className="field"><span>Re-enter password</span><input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} placeholder="Enter the same password again" autoComplete="new-password" /></label></> : <label className="field"><span>Email address</span><input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" autoComplete="email" /></label>}
           {error && <p className="auth-error">{error}</p>}
           {message && <p className="auth-success">{message}</p>}
-          {!message && <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : resetMode ? 'Reset password' : 'Send reset link'} <ArrowRight size={16} /></button>}
+          {!message && <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : verifyMode ? 'Verify email and set password' : resetMode ? 'Reset password' : 'Send reset link'} <ArrowRight size={16} /></button>}
         </form>
         <p className="auth-switch"><button onClick={onBack}>Return to sign in</button></p>
       </main>
@@ -1108,9 +1129,9 @@ function MultiSelect({ label, hint, options, selected, onToggle }: { label: stri
 
 function PortalHeader({ account, items, active, mobileMenu, onMenu, onNavigate, onSignOut }: { account: PortalAccount; items: { id: string; label: string }[]; active: string; mobileMenu: boolean; onMenu: () => void; onNavigate: (id: string) => void; onSignOut: () => void }) {
   const displayName = `${account.firstName || ''} ${account.lastName || ''}`.trim() || account.email
-  const roleLabel = account.role === 'reviewer' ? 'mentor' : account.role
+  const roleLabel = account.role === 'intern' ? 'Intern Admin' : account.role === 'reviewer' ? 'mentor' : account.role
   return (
-    <header className="portal-header"><button className="brand-button" onClick={() => onNavigate(items[0].id)}><Brand symbol /></button><nav className={mobileMenu ? 'portal-nav open' : 'portal-nav'}>{items.map((item) => <button key={item.id} className={active === item.id || (item.id === 'assessment' && ['profile', 'assessment', 'waiting'].includes(active)) || (item.id === 'assessments' && active === 'assessment-review') ? 'active' : ''} onClick={() => onNavigate(item.id)}>{item.label}</button>)}</nav><div className="portal-account"><button className="notification-button" aria-label="Notifications"><Bell size={18} /></button><span><i>{displayName[0].toUpperCase()}</i><b>{displayName}</b><small>{roleLabel} · {account.email}</small></span><button className="logout-button" onClick={onSignOut} title="Sign out"><LogOut size={17} /></button><button className="menu-button" onClick={onMenu}>{mobileMenu ? <X /> : <Menu />}</button></div></header>
+    <header className="portal-header"><button className="brand-button" onClick={() => { if (items[0]) onNavigate(items[0].id); else window.location.assign('/') }}><Brand symbol /></button><nav className={mobileMenu ? 'portal-nav open' : 'portal-nav'}>{items.map((item) => <button key={item.id} className={active === item.id || (item.id === 'assessment' && ['profile', 'assessment', 'waiting'].includes(active)) || (item.id === 'assessments' && active === 'assessment-review') ? 'active' : ''} onClick={() => onNavigate(item.id)}>{item.label}</button>)}</nav><div className="portal-account"><button className="notification-button" aria-label="Notifications"><Bell size={18} /></button><span><i>{displayName[0].toUpperCase()}</i><b>{displayName}</b><small>{roleLabel} · {account.email}</small></span><button className="logout-button" onClick={onSignOut} title="Sign out"><LogOut size={17} /></button>{items.length > 0 && <button className="menu-button" onClick={onMenu}>{mobileMenu ? <X /> : <Menu />}</button>}</div></header>
   )
 }
 
@@ -1198,6 +1219,7 @@ function AdminPanel({ view, database, onView, onUpdate, onReviewerDecision, onPu
     'assessment-review': { title: 'Admin assessment review', description: 'Compare candidate evidence with the AI draft, finalize scoring, and publish the result.' },
     'question-preview': { title: 'Question preview', description: 'Generate and inspect the exact assessment candidates receive for any target profile.' },
     adjudication: { title: 'Score adjudication', description: 'Resolve independently completed mentor reviews and publish the final result.' },
+    'intern-access': { title: 'Intern access', description: 'Manage the restricted Intern Admin grant.' },
     'ai-calibration': { title: 'AI calibration governance', description: 'Measure AI–mentor agreement and control when automated publication becomes eligible.' },
   }
 
@@ -1242,6 +1264,7 @@ function AdminPanel({ view, database, onView, onUpdate, onReviewerDecision, onPu
       {view === 'candidates' && <CandidateRegistrations database={database} />}
       {view === 'assessments' && <><AdminAssessmentReviews database={database} onReview={onAdminReview} /><CoachingRoadmapQueue database={database} onApprove={onApproveCoaching} admin /></>}
       {view === 'ai-calibration' && <AiCalibrationPanel database={database} onUpdate={onAiGovernance} />}
+      {view === 'intern-access' && backendEnabled && <InternAccessPanel />}
       {view === 'adjudication' && <AdjudicationQueue database={database} onPublish={publish} />}
     </div>
   )

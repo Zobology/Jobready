@@ -81,3 +81,9 @@ npm start
 ```
 
 The question-bank model is documented in [`docs/question-bank.md`](docs/question-bank.md).
+
+## Intern Admin access
+
+The authorized staff email registers through the normal candidate signup form. Zobology sends a one-time verification link through the existing Resend notification job. The recipient confirms ownership, sets a password, and signs in to the restricted Intern Admin panel. A Super Admin can permanently revoke the grant from **Intern access**.
+
+Deploy the web service and notification job with migration `014_intern_role.sql` and `015_intern_access.sql`. The workflow uses the configured `APP_URL`, `RESEND_API_KEY`, and sender. Candidates can optionally record a college or institution in their assessment profile. Existing profiles without one appear as not provided.

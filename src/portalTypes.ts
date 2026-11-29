@@ -1,10 +1,10 @@
 import type { Industry, Question, RoleFamily } from './data'
 import type { AssessmentAnswer, CandidateProfile, HumanReview, QuestionReview } from './reviewTypes'
 import type { CoachingPlan } from './coaching'
+import type { AccountRole, SubmissionStatus } from './portalAccess'
 
-export type AccountRole = 'candidate' | 'reviewer' | 'admin'
+export type { AccountRole, SubmissionStatus } from './portalAccess'
 export type ReviewerStatus = 'pending' | 'approved' | 'rejected'
-export type SubmissionStatus = 'awaiting_review' | 'under_review' | 'adjudication' | 'published'
 
 export interface PortalAccount {
   id: string

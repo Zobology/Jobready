@@ -51,6 +51,14 @@ function templateFor(notification: NotificationRow) {
         subject: 'Welcome to Zobology — You’re One Step Closer to Your Goals',
         html: layout(`<p>Hi ${fullName},</p><p><strong>You’re one step closer to achieving your career goals!</strong></p><p>Your Zobology Job Readiness Assessment is now ready.</p><p>This assessment is designed to help you understand:</p><ul><li>Where you stand today</li><li>What you’re doing well</li><li>Where your improvement opportunities lie</li><li>Which skills you need to strengthen to become job ready</li></ul><p>There are no right or wrong career journeys—the goal is to give you an honest, personalized view of your current readiness and help you identify what to work on next.</p><p><strong>Ready to discover where you stand?</strong></p>${button('Start my Assessment', `${appUrl}/assessment`)}<p>Take the assessment seriously, be yourself, and don’t worry about getting everything right. Your results are the starting point for your growth journey.</p><p>Once you complete it, we’ll help you understand your results and identify the next steps to become more confident, capable, and job ready.</p><p><strong>Your goal. Your potential. Your journey.<br>Let’s get you job ready.</strong></p>${signature()}`),
       }
+    case 'intern_email_verification': {
+      const token = notification.payload?.token ?? ''
+      const url = `${appUrl}/verify-email#token=${encodeURIComponent(token)}`
+      return {
+        subject: 'Verify your Zobology email',
+        html: layout(`<p>Confirm your email address and set your sign-in password.</p>${button('Verify email address', url)}<p>This link expires in 30 minutes and can be used once.</p>${signature()}`),
+      }
+    }
     case 'password_reset': {
       const token = notification.payload?.token ?? ''
       const resetUrl = `${appUrl}/reset-password?token=${encodeURIComponent(token)}`
@@ -116,7 +124,7 @@ async function run() {
         body: JSON.stringify({ from, to: [notification.email], subject: template.subject, html: template.html }),
       })
       if (!result.ok) throw new Error(await result.text())
-      await pool.query('update notification_outbox set sent_at=now(), attempt_count=attempt_count+1, last_error=null where id=$1', [notification.id])
+      await pool.query('update notification_outbox set sent_at=now(), attempt_count=attempt_count+1, last_error=null, payload=case when event_type=\'intern_email_verification\' then payload - \'token\' else payload end where id=$1', [notification.id])
       sent += 1
     } catch (error) {
       const message = String(error).slice(0, 2000)
