@@ -1234,3 +1234,9 @@ button { color: inherit; }
 .mf .mf-duration select { padding-right: 4px; }
 .mf .mf-interest { width: auto; margin-top: 12px; padding: 0 20px; height: 42px; }
 .mf .mf-interest:disabled { color: var(--green-dark); background: var(--mint); opacity: 1; cursor: default; box-shadow: none; }
+.mf-choice { display: flex; flex-direction: column; }
+.mf-choice .mf-card { flex: 1; margin-bottom: 8px; }
+.mf-choice > p { text-align: center; }
+.mf-choice p a, .mf-card p a { text-decoration: underline; text-underline-offset: 3px; }
+.mf-login { max-width: 540px; margin: 40px auto; }
+.mf-login .primary-button { margin: 20px 0; }

@@ -1,4 +1,5 @@
-import { Router } from 'express'
+import { createHash, randomBytes } from 'node:crypto'
+import { Router, type Response } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import type { Pool } from 'pg'
 import { z } from 'zod'
@@ -25,7 +26,82 @@ export const registration = z.discriminatedUnion('kind', [
 ])
 
 export function manufacturingRouter(pool: Pick<Pool, 'query'>) {
+  async function freelancerCounts() {
+    const result = await pool.query<{ skill: string; total: number }>(`
+      SELECT skill, count(*)::int AS total
+      FROM manufacturing_registrations CROSS JOIN LATERAL unnest(specialties) AS skill
+      WHERE kind = 'freelancer' AND closed_at IS NULL GROUP BY skill`)
+    return Object.fromEntries(result.rows.map(row => [row.skill, row.total]))
+  }
+
+  async function showProjects(res: Response, email: string, submissionId: string | null) {
+    const session = await pool.query<{ token: string; freelancer_id: string }>(`
+      WITH expired AS (DELETE FROM manufacturing_interest_sessions WHERE expires_at <= now())
+      INSERT INTO manufacturing_interest_sessions (freelancer_id)
+      SELECT id FROM manufacturing_registrations
+      WHERE kind = 'freelancer' AND email = $1 AND closed_at IS NULL
+        AND ($2::uuid IS NULL OR submission_id = $2)
+      RETURNING token, freelancer_id`, [email, submissionId])
+    const access = session.rows[0]
+    if (!access) {
+      res.status(409).json({ error: 'Already registered? Log in with your email to view projects.' })
+      return
+    }
+    const result = await pool.query<OpenProject>(`
+      SELECT p.id::text, p.location, p.specialties AS skills, i.project_id IS NOT NULL AS interested
+      FROM manufacturing_registrations p
+      LEFT JOIN manufacturing_interests i ON i.project_id = p.id AND i.freelancer_id = $1
+      WHERE p.kind = 'business' AND p.closed_at IS NULL ORDER BY p.created_at DESC`, [access.freelancer_id])
+    res.json({ token: access.token, projects: result.rows.map(row => ({
+      ...projectListing(row), id: row.id, interested: row.interested,
+    })) })
+  }
   const router = Router()
+  const identity = z.object({
+    kind: z.enum(['business', 'freelancer']),
+    email: field(254).email().toLowerCase(),
+  })
+  const hash = (token: string) => createHash('sha256').update(token).digest('hex')
+
+  router.post('/login', rateLimit({ windowMs: 900000, limit: 10 }), async (req, res) => {
+    const { email, kind } = identity.parse(req.body)
+    const token = randomBytes(32).toString('hex')
+    await pool.query(`
+      WITH expired AS (DELETE FROM manufacturing_login_links WHERE expires_at <= now()),
+      link AS (
+        INSERT INTO manufacturing_login_links (email, kind, token_hash)
+        SELECT $1::text, $2::text, $3 WHERE EXISTS (
+          SELECT 1 FROM manufacturing_registrations WHERE email=$1 AND kind=$2
+          AND (kind='business' OR closed_at IS NULL)
+        ) AND NOT EXISTS (
+          SELECT 1 FROM manufacturing_login_links WHERE email=$1 AND kind=$2
+          AND expires_at > now() + interval '28 minutes'
+        ) RETURNING email, kind
+      )
+      INSERT INTO notification_outbox (manufacturing_email, event_type, payload)
+      SELECT email, 'manufacturing_login', jsonb_build_object('kind', kind, 'token', $4::text)
+      FROM link`, [email, kind, hash(token), token])
+    res.sendStatus(204)
+  })
+
+  router.post('/login/verify', rateLimit({ windowMs: 900000, limit: 30 }), async (req, res) => {
+    const { token, kind } = identity.pick({ kind: true }).extend({ token: z.string().regex(/^[a-f0-9]{64}$/) }).parse(req.body)
+    const login = await pool.query<{ email: string }>(`
+      DELETE FROM manufacturing_login_links WHERE token_hash=$1 AND kind=$2
+      AND expires_at > now() RETURNING email`, [hash(token), kind])
+    const email = login.rows[0]?.email
+    res.set('Cache-Control', 'no-store')
+    if (!email) {
+      res.status(401).json({ error: 'This link has expired or was already used. Request a new link.' })
+      return
+    }
+    if (kind === 'freelancer') return showProjects(res, email, null)
+    const projects = await pool.query(`
+      SELECT location, specialties AS skills FROM manufacturing_registrations
+      WHERE email=$1 AND kind='business' AND closed_at IS NULL ORDER BY created_at DESC`, [email])
+    res.json({ counts: await freelancerCounts(), ownProjects: projects.rows.map(projectListing) })
+  })
+
   router.get('/', async (_req, res) => {
     const result = await pool.query(`SELECT
       count(*) FILTER (WHERE kind = 'freelancer')::int AS freelancers,
@@ -51,34 +127,13 @@ export function manufacturingRouter(pool: Pick<Pool, 'query'>) {
         project?.company, project?.description, project?.category, project?.brief, data.submissionId,
         project?.startDate, project?.duration, project?.durationUnit])
     res.set('Cache-Control', 'no-store')
-    if (project) {
-      const result = await pool.query<{ skill: string; total: number }>(`
-        SELECT skill, count(*)::int AS total
-        FROM manufacturing_registrations CROSS JOIN LATERAL unnest(specialties) AS skill
-        WHERE kind = 'freelancer' AND closed_at IS NULL GROUP BY skill`)
-      res.json({ counts: Object.fromEntries(result.rows.map(row => [row.skill, row.total])) })
-    } else {
-      const session = await pool.query<{ token: string; freelancer_id: string }>(`
-        WITH expired AS (DELETE FROM manufacturing_interest_sessions WHERE expires_at <= now())
-        INSERT INTO manufacturing_interest_sessions (freelancer_id)
-        SELECT id FROM manufacturing_registrations
-        WHERE kind = 'freelancer' AND email = $1 AND closed_at IS NULL
-          AND regexp_replace(phone, '[^0-9]', '', 'g') = $2
-        RETURNING token, freelancer_id`, [data.email, data.phone.replace(/\D/g, '')])
-      const access = session.rows[0]
-      if (!access) {
-        res.status(409).json({ error: 'Please use the email and phone number from your original registration.' })
-        return
-      }
-      const result = await pool.query<OpenProject>(`
-        SELECT p.id::text, p.location, p.specialties AS skills, i.project_id IS NOT NULL AS interested
-        FROM manufacturing_registrations p
-        LEFT JOIN manufacturing_interests i ON i.project_id = p.id AND i.freelancer_id = $1
-        WHERE p.kind = 'business' AND p.closed_at IS NULL ORDER BY p.created_at DESC`, [access.freelancer_id])
-      res.json({ token: access.token, projects: result.rows.map(row => ({
-        ...projectListing(row), id: row.id, interested: row.interested,
-      })) })
-    }
+    if (project) res.json({ counts: await freelancerCounts() })
+    else await showProjects(res, data.email, data.submissionId)
+  })
+  router.post('/logout', async (req, res) => {
+    const { token } = z.object({ token: z.uuid() }).parse(req.body)
+    await pool.query('DELETE FROM manufacturing_interest_sessions WHERE token=$1', [token])
+    res.sendStatus(204)
   })
   router.post('/interest', rateLimit({ windowMs: 60000, limit: 60 }), async (req, res) => {
     const input = z.object({ token: z.uuid(), projectId: z.string().regex(/^[1-9][0-9]{0,17}$/) }).safeParse(req.body)
@@ -100,7 +155,7 @@ export function manufacturingRouter(pool: Pick<Pool, 'query'>) {
         SELECT freelancer_id, project_id FROM eligible ON CONFLICT DO NOTHING
       ) SELECT 1 FROM eligible`, [input.data.token, input.data.projectId])
     if (!result.rows.length) {
-      res.status(409).json({ error: 'This project is closed or your session expired. Register again to refresh the list.' })
+      res.status(409).json({ error: 'This project is closed or your session expired. Log in again to refresh the list.' })
       return
     }
     res.sendStatus(204)

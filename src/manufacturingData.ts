@@ -38,7 +38,7 @@ export function suggestCategory(description: string) {
 export type ProjectListing = { location: string; skills: string[] }
 export const durationUnits = ['days', 'weeks', 'months', 'years'] as const
 export type OpenProject = ProjectListing & { id: string; interested: boolean }
-export type RegistrationSummary = { projects: OpenProject[]; token: string } | { counts: Record<string, number> }
+export type RegistrationSummary = { projects: OpenProject[]; token: string } | { counts: Record<string, number>; ownProjects?: ProjectListing[] }
 
 // Project locations are shown to freelancers. Reject contact-like text and mask legacy entries.
 export function safeLocation(location: string) {

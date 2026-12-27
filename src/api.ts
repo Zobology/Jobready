@@ -25,6 +25,15 @@ async function request<T>(path: string, init: RequestInit = {}) {
 export const backendEnabled = import.meta.env.VITE_BACKEND_MODE === 'render'
 
 export const api = {
+  requestManufacturingLogin(kind: string, email: string) {
+    return request<void>('/manufacturing/login', { method: 'POST', body: JSON.stringify({ kind, email }) })
+  },
+  verifyManufacturingLogin(kind: string, token: string) {
+    return request<RegistrationSummary>('/manufacturing/login/verify', { method: 'POST', body: JSON.stringify({ kind, token }) })
+  },
+  logoutManufacturing(token: string) {
+    return request<void>('/manufacturing/logout', { method: 'POST', body: JSON.stringify({ token }) })
+  },
   registerInterest(token: string, projectId: string) {
     return request<void>('/manufacturing/interest', { method: 'POST', body: JSON.stringify({ token, projectId }) })
   },

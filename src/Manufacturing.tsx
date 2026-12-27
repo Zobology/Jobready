@@ -48,21 +48,21 @@ export default function Manufacturing() {
     <header><a href="/"><img src="/zobology-logo-wordmark-v2.png" alt="Zobology" /></a>
       <a href={kind ? base : '/'}>← {kind ? 'Manufacturing' : 'Home'}</a></header>
     {!backendEnabled && <p>Demo only · Use sample details. Records stay in this browser tab.</p>}
-    {kind ? <Registration business={kind === 'business'} /> : <>
+    {kind && new URLSearchParams(location.search).has('login') ? <Login kind={kind} /> : kind ? <Registration business={kind === 'business'} /> : <>
       <section className="mf-banner">
         <Factory size={34} /><h1>Manufacturing</h1>
         <p>Find freelance work or bring a specialist onto your next project.</p>
         <Counts />
       </section>
       <div className="mf-grid">
-        <a className="mf-card" href={base + '/freelancer'}>
+        <div className="mf-choice"><a className="mf-card" href={base + '/freelancer'}>
           <HardHat /><h2>Register as Freelancer <ArrowRight /></h2>
           <p>Share your expertise for manufacturing jobs.</p>
-        </a>
-        <a className="mf-card" href={base + '/business'}>
+        </a><p>Already registered? <a href={base + '/freelancer?login'} aria-label="Log in as freelancer">Log in</a></p></div>
+        <div className="mf-choice"><a className="mf-card" href={base + '/business'}>
           <Factory /><h2>Register as Business <ArrowRight /></h2>
           <p>Have a job requirement? Post a project and specify the skills you need.</p>
-        </a>
+        </a><p>Already registered? <a href={base + '/business?login'} aria-label="Log in as business">Log in</a></p></div>
       </div>
     </>}
   </main>
@@ -100,19 +100,7 @@ function Registration({ business }: { business: boolean }) {
         if (!records.some(r => r.submissionId === submissionId || (entry.kind === 'freelancer' && r.email === entry.email && r.kind === entry.kind))) {
           sessionStorage.setItem(demoKey, JSON.stringify([...records, entry]))
         }
-        if (business) {
-          const counts: Record<string, number> = {}
-          for (const record of records.filter(r => r.kind === 'freelancer')) {
-            for (const skill of record.skills) counts[skill] = (counts[skill] ?? 0) + 1
-          }
-          setSummary({ counts })
-        } else {
-          const token = records.find(r => r.kind === 'freelancer' && r.email === entry.email)?.submissionId ?? submissionId
-          setSummary({ token, projects: records.filter(r => r.kind === 'business').reverse().map(record => ({
-            ...projectListing(record), id: record.submissionId,
-            interested: !!sessionStorage.getItem(interestKey(token, record.submissionId)),
-          })) })
-        }
+        setSummary(demoSummary(entry.kind, entry.email))
       }
       window.scrollTo(0, 0)
     } catch (err) {
@@ -137,6 +125,7 @@ function Registration({ business }: { business: boolean }) {
     </div>}
     <form hidden={done} onSubmit={submit}>
       <h1>{another ? 'Post another project' : business ? 'Register as Business' : 'Register as Freelancer'}</h1>
+      {!another && <p>Already registered? <a href="?login">Log in</a></p>}
       <p>{business ? 'Post one project at a time. You can reuse your business details for the next one.' : 'Register for freelance manufacturing work.'}</p>
       {business && <>
         <label className="field">Business name<input name="company" required maxLength={160} autoComplete="organization" /></label>
@@ -205,13 +194,19 @@ function Results({ summary, requested }: { summary: RegistrationSummary; request
   }
   const others = Object.keys(summary.counts).filter(skill => !requested.includes(skill)).sort()
   return <section className="mf-results">
-    <p>We’ll reach out shortly to confirm the availability of the specialists you requested.</p>
+    {summary.ownProjects ? <>
+      <h2>Your open projects</h2>
+      {!summary.ownProjects.length && <p>No open projects.</p>}
+      {summary.ownProjects.map((project, index) => <article key={index}>
+        <strong>{project.location}</strong><div>{project.skills.join(' · ')}</div>
+      </article>)}
+    </> : <p>We’ll reach out shortly to confirm the availability of the specialists you requested.</p>}
     <h2>Registered freelancers by specialty</h2>
     <small>Freelancers can appear under more than one specialty.</small>
-    <h3>Your requirements</h3>
+    {requested.length > 0 && <h3>Your requirements</h3>}
     <dl>{requested.map(skill => <div key={skill}><dt>{skill}</dt><dd>{summary.counts[skill] ?? 0}</dd></div>)}</dl>
     {others.length > 0 && <>
-      <h3>Other specialties</h3>
+      {requested.length > 0 && <h3>Other specialties</h3>}
       <dl>{others.map(skill => <div key={skill}><dt>{skill}</dt><dd>{summary.counts[skill]}</dd></div>)}</dl>
     </>}
   </section>
@@ -246,4 +241,93 @@ function InterestButton({ project, token }: { project: OpenProject; token: strin
     </button>
     {error && <p role="alert">{error}</p>}
   </>
+}
+
+function demoSummary(kind: string, email: string, login = false): RegistrationSummary {
+  const records = demoRecords()
+  const account = records.find(record => record.kind === kind && record.email === email)
+  if (!account) throw new Error('Register with this email in this demo tab first.')
+  const projects = records.filter(record => record.kind === 'business').reverse()
+  if (kind === 'business') {
+    const counts: Record<string, number> = {}
+    for (const record of records.filter(r => r.kind === 'freelancer')) {
+      for (const skill of record.skills) counts[skill] = (counts[skill] ?? 0) + 1
+    }
+    return { counts, ownProjects: login ? projects.filter(p => p.email === email).map(projectListing) : undefined }
+  }
+  const token = account.submissionId
+  return { token, projects: projects.map(record => ({
+    ...projectListing(record), id: record.submissionId,
+    interested: !!sessionStorage.getItem(interestKey(token, record.submissionId)),
+  })) }
+}
+
+function Login({ kind }: { kind: string }) {
+  const [token, setToken] = useState(() => location.hash.slice(1))
+  const [summary, setSummary] = useState<RegistrationSummary>()
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState('')
+  const path = base + '/' + kind
+  useEffect(() => {
+    if (location.hash) history.replaceState(null, '', path + '?login')
+  }, [path])
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const email = String(new FormData(event.currentTarget).get('email')).trim().toLowerCase()
+    setError('')
+    setBusy(true)
+    try {
+      if (!backendEnabled) setSummary(demoSummary(kind, email, true))
+      else if (token) {
+        setSummary(await api.verifyManufacturingLogin(kind, token))
+        setToken('')
+      } else {
+        await api.requestManufacturingLogin(kind, email)
+        setSent(true)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to log in. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (summary) {
+    const requested = 'counts' in summary ? [...new Set(summary.ownProjects?.flatMap(p => p.skills))] : []
+    return <section className="mf-card">
+      <button className="text-button" disabled={busy} onClick={async () => {
+        setBusy(true)
+        try {
+          if (backendEnabled && 'token' in summary) await api.logoutManufacturing(summary.token)
+          setSummary(undefined)
+          location.replace(base)
+        } catch {
+          setError('Unable to log out. Please try again.')
+          setBusy(false)
+        }
+      }}>Log out</button>
+      {error && <p role="alert">{error}</p>}
+      <h1>{kind === 'business' ? 'Business' : 'Freelancer'} dashboard</h1>
+      <Results summary={summary} requested={requested} />
+      {kind === 'business' && <a href={path}>Post another project →</a>}
+    </section>
+  }
+  return <section className="mf-card mf-login">
+    <h1>{kind === 'business' ? 'Business' : 'Freelancer'} login</h1>
+    {sent ? <div role="status">
+      <p>If your email is registered for this role, you’ll receive a single-use login link. Allow up to five minutes for delivery. The link expires in 30 minutes.</p>
+      <button className="secondary-button" onClick={() => setSent(false)}>Try again</button>
+    </div> : <form onSubmit={submit}>
+      {token ? <p>Confirm to open your dashboard on this device.</p> :
+        <label className="field">Registered email
+          <input name="email" type="email" autoComplete="email" required maxLength={254} />
+        </label>}
+      {error && <p role="alert">{error}</p>}
+      <button className="primary-button" disabled={busy}>{busy ? 'Please wait…' : token || !backendEnabled ? 'Log in' : 'Email me a login link'}</button>
+      {token && <a href={path + '?login'}>Request a new link</a>}
+    </form>}
+    <p>New here? <a href={path}>Register as {kind === 'business' ? 'Business' : 'Freelancer'}</a></p>
+  </section>
 }

@@ -46,6 +46,15 @@ function templateFor(notification: NotificationRow) {
     : 'Recently'
 
   switch (notification.event_type) {
+    case 'manufacturing_login': {
+      const role = notification.payload?.kind === 'business' ? 'business' : 'freelancer'
+      const url = appUrl + '/manufacturing/' + role + '?login#' + notification.payload?.token
+      return {
+        subject: 'Your Zobology Manufacturing ' + role + ' login link',
+        html: layout('<h2>Log in as a ' + role + '</h2>' + button('Log in to Zobology', url)
+          + '<p>This link works once and expires 30 minutes after your request. If you didn’t request it, ignore this email.</p>' + signature()),
+      }
+    }
     case 'manufacturing_freelancer':
       return {
         subject: 'Welcome to Zobology Manufacturing',
@@ -113,6 +122,9 @@ async function run() {
   const expiredReviews = await expireOverdueMentorReviews()
   if (expiredReviews) console.log(`Moved ${expiredReviews} overdue mentor review(s) to the admin queue`)
   await pool.query('delete from user_sessions where expires_at < now()')
+  await pool.query(`update notification_outbox set payload=payload-'token', attempt_count=5
+    where event_type='manufacturing_login' and sent_at is null and payload ? 'token'
+    and created_at <= now() - interval '30 minutes'`)
   const pending = await pool.query<NotificationRow>(
     `select n.id, coalesce(u.email::text, n.manufacturing_email) as email, u.first_name, u.last_name, n.event_type, n.payload,
        a.profile_snapshot->>'name' candidate_name, a.role_snapshot->>'name' role_name,
@@ -134,7 +146,7 @@ async function run() {
         body: JSON.stringify({ from, to: [notification.email], subject: template.subject, html: template.html }),
       })
       if (!result.ok) throw new Error(await result.text())
-      await pool.query('update notification_outbox set sent_at=now(), attempt_count=attempt_count+1, last_error=null, payload=case when event_type=\'intern_email_verification\' then payload - \'token\' else payload end where id=$1', [notification.id])
+      await pool.query('update notification_outbox set sent_at=now(), attempt_count=attempt_count+1, last_error=null, payload=case when event_type in (\'intern_email_verification\',\'manufacturing_login\') then payload - \'token\' else payload end where id=$1', [notification.id])
       sent += 1
     } catch (error) {
       const message = String(error).slice(0, 2000)
