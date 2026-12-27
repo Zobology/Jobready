@@ -46,6 +46,16 @@ function templateFor(notification: NotificationRow) {
     : 'Recently'
 
   switch (notification.event_type) {
+    case 'manufacturing_freelancer':
+      return {
+        subject: 'Welcome to Zobology Manufacturing',
+        html: layout('<h2>Welcome to Zobology Manufacturing!</h2><p>Your freelancer registration is complete. We’ve recorded your specialties and will contact you when a project matches your skills.</p>' + signature()),
+      }
+    case 'manufacturing_business':
+      return {
+        subject: 'Welcome to Zobology Manufacturing — project received',
+        html: layout('<h2>Welcome to Zobology Manufacturing!</h2><p>Thank you for posting your project. We’ll reach out shortly to confirm the availability of the specialists you requested.</p>' + signature()),
+      }
     case 'candidate_welcome':
       return {
         subject: 'Welcome to Zobology — You’re One Step Closer to Your Goals',
@@ -104,11 +114,11 @@ async function run() {
   if (expiredReviews) console.log(`Moved ${expiredReviews} overdue mentor review(s) to the admin queue`)
   await pool.query('delete from user_sessions where expires_at < now()')
   const pending = await pool.query<NotificationRow>(
-    `select n.id, u.email::text, u.first_name, u.last_name, n.event_type, n.payload,
+    `select n.id, coalesce(u.email::text, n.manufacturing_email) as email, u.first_name, u.last_name, n.event_type, n.payload,
        a.profile_snapshot->>'name' candidate_name, a.role_snapshot->>'name' role_name,
        a.industry_snapshot->>'name' industry_name, a.submitted_at
      from notification_outbox n
-     join users u on u.id=n.recipient_id
+     left join users u on u.id=n.recipient_id
      left join assessments a on a.id=(n.payload->>'assessment_id')::uuid
      where n.sent_at is null and n.attempt_count < 5
      order by n.created_at limit 100`,
@@ -120,7 +130,7 @@ async function run() {
       const template = templateFor(notification)
       const result = await fetch(resendApiUrl, {
         method: 'POST',
-        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
+        headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json', 'Idempotency-Key': notification.id },
         body: JSON.stringify({ from, to: [notification.email], subject: template.subject, html: template.html }),
       })
       if (!result.ok) throw new Error(await result.text())

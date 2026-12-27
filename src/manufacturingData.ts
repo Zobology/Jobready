@@ -34,3 +34,18 @@ export const categories = [...Object.keys(industries), 'Other']
 export function suggestCategory(description: string) {
   return Object.entries(industries).find(([, pattern]) => pattern.test(description.toLowerCase()))?.[0] ?? 'Other'
 }
+
+export type ProjectListing = { location: string; skills: string[] }
+export const durationUnits = ['days', 'weeks', 'months', 'years'] as const
+export type OpenProject = ProjectListing & { id: string; interested: boolean }
+export type RegistrationSummary = { projects: OpenProject[]; token: string } | { counts: Record<string, number> }
+
+// Project locations are shown to freelancers. Reject contact-like text and mask legacy entries.
+export function safeLocation(location: string) {
+  return /^[\p{L}\p{M}\p{N} .,()'’&/-]+$/u.test(location)
+    && !/\w\.\w|(?:\d\D*){7}/u.test(location)
+}
+
+export function projectListing({ location, skills }: ProjectListing): ProjectListing {
+  return { location: safeLocation(location) ? location : 'Location pending', skills }
+}

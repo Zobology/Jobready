@@ -1,3 +1,4 @@
+import type { RegistrationSummary } from './manufacturingData'
 import type { HumanReview } from './reviewTypes'
 import type { AccountRole, InternAccess, InternDirectory, InternReport } from './portalAccess'
 import type { PortalDatabase, PortalSubmission } from './portalTypes'
@@ -24,8 +25,11 @@ async function request<T>(path: string, init: RequestInit = {}) {
 export const backendEnabled = import.meta.env.VITE_BACKEND_MODE === 'render'
 
 export const api = {
+  registerInterest(token: string, projectId: string) {
+    return request<void>('/manufacturing/interest', { method: 'POST', body: JSON.stringify({ token, projectId }) })
+  },
   manufacturingCounts() { return request<{ freelancers: number; jobs: number }>("/manufacturing") },
-  registerManufacturing(input: Record<string, unknown>) { return request<void>("/manufacturing", { method: "POST", body: JSON.stringify(input) }) },
+  registerManufacturing(input: Record<string, unknown>) { return request<RegistrationSummary>("/manufacturing", { method: "POST", body: JSON.stringify(input) }) },
   internCandidates(filters: URLSearchParams) { return request<InternDirectory>(`/intern/candidates?${filters}`) },
   internAccess() { return request<InternAccess>('/admin/intern-access') },
   revokeInternAccess() { return request<InternAccess>('/admin/intern-access', { method: 'DELETE' }) },

@@ -1226,3 +1226,11 @@ button { color: inherit; }
   .mf header img { width: 115px; }
   .mf header { font-size: 14px; }
 }
+.mf-results { margin: 24px 0; overflow-wrap: anywhere; }
+.mf-results article, .mf-results dl div { padding: 14px 0; border-bottom: 1px solid var(--line); line-height: 1.6; }
+.mf-results dl div { display: flex; justify-content: space-between; gap: 16px; }
+.mf-results dd { margin: 0; padding: 0 12px; border-radius: 16px; background: var(--mint); font-weight: 700; align-self: center; }
+.mf-duration { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; align-items: end; }
+.mf .mf-duration select { padding-right: 4px; }
+.mf .mf-interest { width: auto; margin-top: 12px; padding: 0 20px; height: 42px; }
+.mf .mf-interest:disabled { color: var(--green-dark); background: var(--mint); opacity: 1; cursor: default; box-shadow: none; }
