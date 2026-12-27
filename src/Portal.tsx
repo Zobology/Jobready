@@ -837,7 +837,7 @@ function Landing({ onSignIn, onSignUp, onReviewer }: { onSignIn: () => void; onS
             <h1 className="landing-brand-title"><img src="/zobology-logo-wordmark-v2.png" alt="Zobology" /></h1>
             <h2>Assess. Improve.<br /><em>Get Hired.</em></h2>
             <p>Know exactly where you stand for the role you want. Take a job-specific assessment and receive evidence-based insights powered by AI and governed by industry experts.</p>
-            <div className="landing-actions"><button className="primary-button compact" onClick={onSignUp}>Start your assessment <ArrowRight size={17} /></button><button className="secondary-button" onClick={onSignIn}>Sign in</button></div>
+            <div className="landing-actions"><button className="primary-button compact" onClick={onSignUp}>Start your assessment <ArrowRight size={17} /></button><button className="secondary-button" onClick={onSignIn}>Sign in</button><a className="secondary-button manufacturing-link" href="/manufacturing">Manufacturing <ArrowRight size={16} /></a></div>
             <div className="trust-row"><span><Sparkles size={16} /> AI powered</span><span><ShieldCheck size={16} /> Industry Expert Governed</span><span><Target size={16} /> Role specific</span></div>
           </div>
           <div className="readiness-visual">

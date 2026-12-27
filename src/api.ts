@@ -24,6 +24,8 @@ async function request<T>(path: string, init: RequestInit = {}) {
 export const backendEnabled = import.meta.env.VITE_BACKEND_MODE === 'render'
 
 export const api = {
+  manufacturingCounts() { return request<{ freelancers: number; jobs: number }>("/manufacturing") },
+  registerManufacturing(input: Record<string, unknown>) { return request<void>("/manufacturing", { method: "POST", body: JSON.stringify(input) }) },
   internCandidates(filters: URLSearchParams) { return request<InternDirectory>(`/intern/candidates?${filters}`) },
   internAccess() { return request<InternAccess>('/admin/intern-access') },
   revokeInternAccess() { return request<InternAccess>('/admin/intern-access', { method: 'DELETE' }) },

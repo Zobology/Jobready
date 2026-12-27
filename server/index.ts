@@ -1,3 +1,4 @@
+import { manufacturingRouter } from './manufacturing.js'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
@@ -79,6 +80,8 @@ const signupSchema = z.discriminatedUnion('role', [
 ]).superRefine((input, context) => {
   if (input.password !== input.confirmPassword) context.addIssue({ code: 'custom', path: ['confirmPassword'], message: 'The passwords do not match' })
 })
+
+app.use('/api/manufacturing', manufacturingRouter(pool))
 
 app.get('/api/health', async (_request, response, next) => {
   try {
